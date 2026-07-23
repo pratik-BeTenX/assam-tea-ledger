@@ -1,0 +1,8 @@
+node_modules
+dist
+.env
+bot/.env
+whatsapp/.env
+whatsapp/.wwebjs_auth
+whatsapp/.wwebjs_cache
+.DS_Store
