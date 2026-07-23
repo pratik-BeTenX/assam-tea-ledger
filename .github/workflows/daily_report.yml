@@ -1,0 +1,28 @@
+name: Automated Daily Tea Ledger Report
+
+on:
+  schedule:
+    # 9:00 PM IST is 15:30 UTC
+    - cron: '30 15 * * *'
+  workflow_dispatch: # Allows manual trigger from GitHub UI anytime
+
+jobs:
+  send-report:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/node-nodejs@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: cd bot && npm install
+
+      - name: Send Telegram Report
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: node bot/send_daily_report.js
