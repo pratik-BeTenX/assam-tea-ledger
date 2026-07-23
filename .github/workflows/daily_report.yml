@@ -21,8 +21,10 @@ jobs:
       - name: Install dependencies
         run: cd bot && npm install
 
-      - name: Send Telegram Report
+      - name: Send Telegram & WhatsApp Daily Report
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          WHATSAPP_PHONE: ${{ secrets.WHATSAPP_PHONE }}
+          WHATSAPP_API_KEY: ${{ secrets.WHATSAPP_API_KEY }}
         run: node bot/send_daily_report.js

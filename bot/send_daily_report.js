@@ -158,9 +158,33 @@ async function run() {
   const tgData = await tgRes.json();
   if (!tgData.ok) {
     console.error("Telegram API error:", tgData);
-    process.exit(1);
+  } else {
+    console.log("✅ Daily report sent successfully to Telegram!");
   }
-  console.log("✅ Daily report sent successfully to Telegram!");
+
+  // --- WHATSAPP DISPATCH (CallMeBot Free API) ---
+  const waPhone = process.env.WHATSAPP_PHONE;
+  const waApiKey = process.env.WHATSAPP_API_KEY;
+
+  if (waPhone && waApiKey) {
+    console.log("Sending message to WhatsApp...");
+    // Format plain text for WhatsApp
+    const waText = msg.replace(/<b>/g, "*").replace(/<\/b>/g, "*").replace(/<i>/g, "_").replace(/<\/i>/g, "_");
+    const waUrl = `https://api.callmebot.com/whatsapp.php?phone=${waPhone}&text=${encodeURIComponent(waText)}&apikey=${waApiKey}`;
+    
+    try {
+      const waRes = await fetch(waUrl);
+      if (waRes.ok) {
+        console.log("✅ Daily report sent successfully to WhatsApp!");
+      } else {
+        console.error("WhatsApp CallMeBot error:", waRes.status);
+      }
+    } catch (err) {
+      console.error("WhatsApp dispatch error:", err.message);
+    }
+  } else {
+    console.log("ℹ️ Skipping WhatsApp dispatch (WHATSAPP_PHONE or WHATSAPP_API_KEY not set).");
+  }
 }
 
 run().catch((err) => {
