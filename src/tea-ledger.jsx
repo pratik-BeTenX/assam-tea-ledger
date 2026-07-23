@@ -55,6 +55,120 @@ const fmtD = (iso) => {
   const [y, m, d] = iso.split("-");
   return `${d}/${m}/${y.slice(2)}`;
 };
+
+const padReport = (name, maxLen = 16) => {
+  if (name.length >= maxLen) return name;
+  return name + " " + ".".repeat(Math.max(0, maxLen - name.length - 1));
+};
+
+function generateTextReport(db) {
+  const custDue = (c) =>
+    (c.obal || 0) +
+    db.entries.reduce((s, e) => {
+      if (e.t === "sale" && e.cId === c.id) return s + e.amount - e.paid;
+      if (e.t === "cpay" && e.cId === c.id) return s - e.amount;
+      return s;
+    }, 0);
+
+  const suppDue = (s0) =>
+    (s0.obal || 0) +
+    db.entries.reduce((s, e) => {
+      if (e.t === "buy" && e.sId === s0.id) return s + e.total - e.paid;
+      if (e.t === "spay" && e.sId === s0.id) return s - e.amount;
+      return s;
+    }, 0);
+
+  const dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const d = new Date();
+  const day = String(d.getDate()).padStart(2, "0");
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const year = d.getFullYear();
+  const dayName = dayNames[d.getDay()];
+  let hours = d.getHours();
+  const mins = String(d.getMinutes()).padStart(2, "0");
+  const ampm = hours >= 12 ? "PM" : "AM";
+  hours = hours % 12 || 12;
+  const dateStr = `${day}-${month}-${year} · ${dayName} ${hours}:${mins} ${ampm}`;
+
+  let msg = `☕ *TEA LEDGER*\n`;
+  msg += `📅 ${dateStr}\n\n`;
+
+  msg += `━━━ *CREDITORS (Suppliers)* ━━━\n`;
+  let totalPayable = 0;
+  db.suppliers
+    .slice()
+    .sort((a, b) => suppDue(b) - suppDue(a))
+    .forEach((s) => {
+      const due = suppDue(s);
+      totalPayable += due;
+      msg += `${padReport(s.name)} ${fmt(due)}\n`;
+    });
+  msg += `📊 *Total Payable: ${fmt(totalPayable)}*\n\n`;
+
+  msg += `━━━ *DEBTORS (Customers)* ━━━\n`;
+  let totalOutstanding = 0;
+  db.customers
+    .slice()
+    .sort((a, b) => custDue(b) - custDue(a))
+    .forEach((c) => {
+      const due = custDue(c);
+      totalOutstanding += due;
+      msg += `${padReport(c.name)} ${fmt(due)}\n`;
+    });
+  msg += `📊 *Total Outstanding: ${fmt(totalOutstanding)}*\n\n`;
+
+  const T = todayStr();
+  let cash = 0;
+  let online = 0;
+  db.entries.forEach((e) => {
+    if (e.date !== T) return;
+    if (e.t === "sale" && e.mode === "Cash") cash += e.paid;
+    if (e.t === "sale" && e.mode === "Online") online += e.paid;
+    if (e.t === "cpay" && e.mode === "Cash") cash += e.amount;
+    if (e.t === "cpay" && e.mode === "Online") online += e.amount;
+  });
+
+  msg += `━━━ *TODAY'S COLLECTIONS* ━━━\n`;
+  msg += `💵 Cash: ${fmt(cash)}\n`;
+  msg += `📱 Online: ${fmt(online)}\n`;
+  msg += `📊 *Total: ${fmt(cash + online)}*\n\n`;
+
+  const todaysEntries = db.entries.filter((e) => e.date === T);
+  if (todaysEntries.length > 0) {
+    msg += `━━━ *TODAY'S ENTRIES* ━━━\n`;
+    todaysEntries.forEach((e) => {
+      const name =
+        e.t === "sale" || e.t === "cpay"
+          ? db.customers.find((c) => c.id === e.cId)?.name || "—"
+          : db.suppliers.find((s) => s.id === e.sId)?.name || "—";
+
+      if (e.t === "sale") {
+        const credit = e.amount - e.paid;
+        msg += `🟢 ${name} — ${e.qty}kg @ ${fmt(e.rate)} · ${e.mode}`;
+        if (credit > 0) msg += ` · ${fmt(credit)} credit`;
+        msg += `\n`;
+      } else if (e.t === "buy") {
+        msg += `🔴 ${name} — Bought ${e.qty}kg @ ${fmt(e.rate)}`;
+        if (e.total - e.paid > 0) msg += ` · ${fmt(e.total - e.paid)} unpaid`;
+        msg += `\n`;
+      } else if (e.t === "cpay") {
+        msg += `💰 ${name} — Payment received · ${e.mode} · ${fmt(e.amount)}\n`;
+      } else if (e.t === "spay") {
+        msg += `💸 ${name} — Paid to supplier · ${fmt(e.amount)}\n`;
+      }
+    });
+    msg += `\n`;
+  }
+
+  const buysQty = db.entries.filter((e) => e.t === "buy").reduce((s, e) => s + e.qty, 0);
+  const soldQty = db.entries.filter((e) => e.t === "sale").reduce((s, e) => s + e.qty, 0);
+  const stock = db.openingStock + buysQty - soldQty;
+
+  msg += `━━━ *STOCK* ━━━\n`;
+  msg += `📦 Available: ${stock} kg`;
+
+  return msg;
+}
 export default function TeaLedger() {
   const [db, setDb] = useState(null);
   const [tab, setTab] = useState("today");
@@ -741,6 +855,7 @@ function StockTab({ ctx, stock }) {
 function Reports({ ctx, figures }) {
   const { db, owner, mutate, flash } = ctx;
   const [newPin, setNewPin] = useState("");
+  const [showPreview, setShowPreview] = useState(false);
 
   // last 7 days
   const days = [];
@@ -758,12 +873,49 @@ function Reports({ ctx, figures }) {
   const monthQty = monthSales.reduce((s, e) => s + e.qty, 0);
   const monthMargin = monthSales.reduce((s, e) => s + (e.amount - e.qty * figures.avgCost), 0);
 
+  const copyTextReport = () => {
+    const text = generateTextReport(db);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(
+        () => flash("Report text copied to clipboard!"),
+        () => fallbackCopy(text)
+      );
+    } else {
+      fallbackCopy(text);
+    }
+  };
+
+  const fallbackCopy = (text) => {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    document.body.appendChild(textarea);
+    textarea.select();
+    try {
+      document.execCommand("copy");
+      flash("Report text copied to clipboard!");
+    } catch {
+      flash("Failed to copy report text");
+    }
+    document.body.removeChild(textarea);
+  };
+
+  const downloadTextReport = () => {
+    const text = generateTextReport(db);
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `tea-ledger-report-${todayStr()}.txt`;
+    a.click();
+    flash("Text report downloaded!");
+  };
+
   const backup = () => {
     const blob = new Blob([JSON.stringify(db, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = `tea-ledger-backup-${todayStr()}.json`;
     a.click();
+    flash("JSON backup downloaded!");
   };
 
   return (
@@ -792,11 +944,59 @@ function Reports({ ctx, figures }) {
         />
       </div>
 
+      <h3 className="tl-h3" style={{ marginTop: 24 }}>Export & Share Ledger</h3>
+      <div className="tl-form">
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+          <button className="tl-primary" style={{ marginTop: 0 }} onClick={copyTextReport}>
+            📋 Copy Text Report
+          </button>
+          <button className="tl-secondary" style={{ marginTop: 0 }} onClick={downloadTextReport}>
+            📄 Save Text (.txt)
+          </button>
+        </div>
+        <button className="tl-secondary" style={{ marginTop: 8, width: "100%" }} onClick={backup}>
+          💾 Download Backup (JSON)
+        </button>
+
+        <div style={{ marginTop: 12 }}>
+          <button
+            type="button"
+            style={{
+              background: "none",
+              border: "none",
+              color: "var(--amber)",
+              cursor: "pointer",
+              fontSize: 13,
+              fontWeight: 600,
+              padding: 0
+            }}
+            onClick={() => setShowPreview(!showPreview)}
+          >
+            {showPreview ? "▲ Hide report preview" : "▼ Show report preview"}
+          </button>
+          {showPreview && (
+            <textarea
+              readOnly
+              className="tl-in"
+              rows={16}
+              style={{
+                marginTop: 8,
+                fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                fontSize: 12,
+                whiteSpace: "pre",
+                background: "#FFFBF2",
+                lineHeight: 1.4
+              }}
+              value={generateTextReport(db)}
+            />
+          )}
+        </div>
+      </div>
+
       {owner && (
         <div className="tl-form" style={{ marginTop: 16 }}>
           <h3 className="tl-h3">Owner tools</h3>
-          <button className="tl-secondary" onClick={backup}>Download backup (JSON)</button>
-          <label className="tl-lab" style={{ marginTop: 12 }}>Change owner PIN</label>
+          <label className="tl-lab" style={{ marginTop: 4 }}>Change owner PIN</label>
           <div className="tl-two">
             <input className="tl-in" type="password" inputMode="numeric" placeholder="New PIN" value={newPin} onChange={(e) => setNewPin(e.target.value)} />
             <button
